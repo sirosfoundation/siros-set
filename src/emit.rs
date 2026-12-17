@@ -4,7 +4,7 @@
 //! caller decides (fail-closed refuses the operation being audited).
 
 use std::io::Write;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use serde_json::Value;
 
@@ -66,7 +66,7 @@ pub fn secevent_line(jws: &str, event: &str, issuer: &str, bseq: u64, prev: &str
 
 /// Emits signed SET records to a destination, maintaining the hash chain.
 pub struct Emitter {
-    signer: Box<dyn kryptering::Signer>,
+    signer: Arc<dyn kryptering::Signer>,
     issuer: String,
     kid: String,
     state: Mutex<ChainState>,
@@ -80,7 +80,7 @@ pub struct Emitter {
 
 impl Emitter {
     pub fn new(
-        signer: Box<dyn kryptering::Signer>,
+        signer: Arc<dyn kryptering::Signer>,
         issuer: &str,
         kid: &str,
         destination: crate::destination::Destination,

@@ -10,7 +10,7 @@ fn jwk_value() -> serde_json::Value {
     serde_json::to_value(&jwk).expect("jwk serializes")
 }
 
-fn signer_from_jwk(jwk: &serde_json::Value) -> Box<dyn kryptering::Signer> {
+fn signer_from_jwk(jwk: &serde_json::Value) -> std::sync::Arc<dyn kryptering::Signer> {
     use kryptering::{EcCurve, HashAlgorithm, SignatureAlgorithm, SoftwareSigner};
     let jwk: jose_rs::jwk::Jwk = serde_json::from_value(jwk.clone()).expect("the JWK parses");
     let key = jose_rs::jwk::jwk_to_signature_key(
@@ -19,7 +19,7 @@ fn signer_from_jwk(jwk: &serde_json::Value) -> Box<dyn kryptering::Signer> {
         jose_rs::jwk::JwkOp::Sign,
     )
     .expect("the private JWK converts");
-    Box::new(
+    std::sync::Arc::new(
         SoftwareSigner::new(
             SignatureAlgorithm::Ecdsa(EcCurve::P256, HashAlgorithm::Sha256),
             key,
