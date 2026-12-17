@@ -65,6 +65,8 @@ pub fn secevent_line(jws: &str, event: &str, issuer: &str, bseq: u64, prev: &str
 }
 
 /// Emits signed SET records to a destination, maintaining the hash chain.
+/// Cloneable so one instance can be shared between emission sites.
+#[derive(Clone)]
 pub struct Emitter {
     signer: Arc<dyn kryptering::Signer>,
     issuer: String,
