@@ -1,0 +1,32 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-go@v6
+        with:
+          go-version: stable
+      - name: Test
+        run: |
+          # The wire-compat tests run go run against the actual Go library;
+          # the fixture must regenerate deterministically alongside them.
+          cargo test
+      - name: Fixture freshness
+        run: |
+          cp fixtures/go_records.json /tmp/go_records.json
+          (cd fixtures && go run . emit)
+          diff /tmp/go_records.json fixtures/go_records.json || {
+            echo "fixtures/go_records.json is stale — regenerate with: (cd fixtures && go run . emit)"
+            exit 1
+          }
