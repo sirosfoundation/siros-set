@@ -93,9 +93,10 @@ pub fn b64u_decode(s: &str) -> std::result::Result<Vec<u8>, String> {
     Ok(out)
 }
 
-/// The signing input: compact JSON, keys in insertion order — the house
-/// format (receipt.rs parity). go-jose serializes headers with sorted keys,
-/// so header bytes interoperate across implementations.
+/// JSON for Value-shaped headers. Map keys use serde_json's canonical
+/// BTreeMap order; Record uses its own ordered struct for the SET payload's
+/// house field order, so neither depends on serde_json's preserve_order
+/// feature leaking into downstream workspaces.
 pub fn canonical_json(v: &serde_json::Value) -> std::result::Result<Vec<u8>, String> {
     serde_json::to_vec(v).map_err(|e| e.to_string())
 }

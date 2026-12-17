@@ -144,8 +144,9 @@ impl Emitter {
         if self.block_size > 0 && st.block_seq >= self.block_size {
             st.block_seq = 0;
         }
-        drop(st);
-
+        // Keep the chain lock through delivery (go-siros-set's mutex
+        // scope): concurrent clones must not write in a different order
+        // from the prev/bseq order they signed.
         let line = secevent_line(&jws, &event_uri, &self.issuer, bseq, &prev);
         let mut w = self
             .destination
@@ -183,7 +184,9 @@ impl Emitter {
             "kid": self.kid,
         });
         let header_b = crate::canonical_json(&header).map_err(Error::Signing)?;
-        let payload_b = crate::canonical_json(&rec.payload()).map_err(Error::Signing)?;
+        let payload_b = rec
+            .payload_bytes()
+            .map_err(|e| Error::Signing(e.to_string()))?;
         let signing_input = format!("{}.{}", crate::b64u(&header_b), crate::b64u(&payload_b));
         let sig = self
             .signer
