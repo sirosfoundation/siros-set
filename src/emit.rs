@@ -43,6 +43,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 
 /// Per-node hash-chain state: `prev` = SHA-256 hex of the previous compact
 /// JWS, `bseq` = position within the current block.
+#[derive(Clone)]
 struct ChainState {
     prev_hash: String,
     block_seq: u64,
