@@ -5,6 +5,7 @@
 use std::fs::OpenOptions;
 use std::io;
 use std::sync::Arc;
+use std::time::Duration;
 
 /// A parsed destination. `Display` reproduces the config string.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -29,7 +30,10 @@ pub enum Destination {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Fsync {
     Always,
-    Interval(u64),
+    /// Sync at most this often. A [`Duration`] rather than a count of
+    /// seconds, because go-siros-set stores a `time.Duration` here and
+    /// accepts any `time.ParseDuration` value - `500ms` included.
+    Interval(Duration),
 }
 
 #[derive(Debug)]
@@ -41,39 +45,97 @@ impl std::fmt::Display for ParseError {
     }
 }
 
-/// Parse an fsync interval: bare seconds, or a duration with a unit.
+/// Parse an fsync interval: bare seconds, or a Go duration.
 ///
-/// Bare seconds is the portable spelling and what this crate took first.
-/// go-siros-set reads the same value with `time.ParseDuration`, so
-/// configurations in the wild carry `30s` and `2m` too; accepting both
-/// makes the destination grammar the two implementations document
-/// actually shared. Only the units Go's parser uses are taken, and only
-/// whole numbers of them - an audit fsync interval has no use for 1.5h.
-fn parse_interval_secs(spec: &str) -> Option<u64> {
-    if let Ok(n) = spec.parse::<u64>() {
-        return Some(n);
+/// Bare seconds is what this crate took first. go-siros-set reads the
+/// same value with `time.ParseDuration` and keeps it as a
+/// `time.Duration`, so `30s`, `1h30m`, `1.5h` and `500ms` are all valid
+/// there - and so they are here, meaning the same thing, because a
+/// destination string is meant to be portable between the two.
+///
+/// Verified against the Go implementation rather than against its
+/// documentation: `cmd/grammarprobe` in go-siros-set runs these same
+/// specs through the real `emit.Open`.
+fn parse_interval(spec: &str) -> Option<Duration> {
+    if let Ok(secs) = spec.parse::<u64>() {
+        return Some(Duration::from_secs(secs));
     }
-    // Only the units go-siros-set's time.ParseDuration takes, longest
-    // suffix first so "ms" is not read as "s".
-    const UNITS: [(&str, u64); 4] = [
-        // Sub-second intervals floor to zero, which the caller then
-        // rejects as "must be > 0" rather than silently never syncing.
-        ("ms", 0),
-        ("s", 1),
-        ("m", 60),
-        ("h", 3600),
-    ];
-    let (digits, factor) = UNITS
-        .iter()
-        .find_map(|(suffix, factor)| spec.strip_suffix(suffix).map(|d| (d, *factor)))?;
-    let n: u64 = digits.parse().ok()?;
-    n.checked_mul(factor)
+    let nanos = parse_duration_nanos(spec)?;
+    u64::try_from(nanos).ok().map(Duration::from_nanos)
+}
+
+/// The units `time.ParseDuration` takes, in nanoseconds. Longest suffix
+/// first, so "ms" is never read as "m" followed by a stray "s".
+const DURATION_UNITS: [(&str, u128); 7] = [
+    ("ns", 1),
+    ("us", 1_000),
+    ("\u{b5}s", 1_000),
+    ("ms", 1_000_000),
+    ("s", 1_000_000_000),
+    ("m", 60_000_000_000),
+    ("h", 3_600_000_000_000),
+];
+
+/// Accumulate a Go duration as nanoseconds: one or more
+/// `<number><unit>` components, as in `1h30m`. Fractions are allowed,
+/// as `time.ParseDuration` allows them.
+fn parse_duration_nanos(spec: &str) -> Option<u128> {
+    if spec.is_empty() {
+        return None;
+    }
+    let mut rest = spec;
+    let mut total: u128 = 0;
+
+    while !rest.is_empty() {
+        let digits_end = rest
+            .find(|c: char| !c.is_ascii_digit() && c != '.')
+            .unwrap_or(rest.len());
+        let (number, after) = rest.split_at(digits_end);
+        if number.is_empty() || number == "." {
+            return None;
+        }
+        let (unit, factor) = DURATION_UNITS
+            .iter()
+            .find(|(u, _)| after.starts_with(u))
+            .map(|(u, f)| (*u, *f))?;
+
+        total = total.checked_add(scale(number, factor)?)?;
+        rest = &after[unit.len()..];
+    }
+    Some(total)
+}
+
+/// Multiply a possibly fractional number by a nanosecond factor without
+/// going through a float, so the result is exact. Sub-nanosecond parts
+/// truncate, which is what `time.ParseDuration` does with them.
+fn scale(number: &str, factor: u128) -> Option<u128> {
+    let (whole, frac) = match number.split_once('.') {
+        Some((w, f)) => (w, f),
+        None => (number, ""),
+    };
+    if frac.contains('.') {
+        return None;
+    }
+    let whole: u128 = if whole.is_empty() {
+        0
+    } else {
+        whole.parse().ok()?
+    };
+    let mut total = whole.checked_mul(factor)?;
+
+    if !frac.is_empty() {
+        let digits: u128 = frac.parse().ok()?;
+        let divisor = 10u128.checked_pow(u32::try_from(frac.len()).ok()?)?;
+        total = total.checked_add(digits.checked_mul(factor)? / divisor)?;
+    }
+    Some(total)
 }
 
 impl Destination {
     /// Parse a destination string. Grammar:
     /// `stderr` | `stdout` | `file://<path>[?fsync=always|interval:<secs>]` |
-    /// where the interval is bare seconds or a duration (`30`, `30s`, `2m`, `1h`);
+    /// where the interval is bare seconds or a Go duration (`30`, `30s`,
+    /// `1h30m`, `500ms`);
     /// `unix://<path>` | `https://<url>`
     pub fn parse(s: &str) -> std::result::Result<Self, ParseError> {
         let s = s.trim();
@@ -96,12 +158,12 @@ impl Destination {
                     Some("always") => fsync = Fsync::Always,
                     Some(v) => match v.strip_prefix("interval:") {
                         Some(spec) => {
-                            let n = parse_interval_secs(spec)
+                            let d = parse_interval(spec)
                                 .ok_or_else(|| ParseError(format!("bad fsync interval: {v:?}")))?;
-                            if n == 0 {
+                            if d.is_zero() {
                                 return Err(ParseError("fsync interval must be > 0".into()));
                             }
-                            fsync = Fsync::Interval(n);
+                            fsync = Fsync::Interval(d);
                         }
                         None => return Err(ParseError(format!("unknown fsync mode: {q}"))),
                     },

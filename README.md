@@ -13,8 +13,9 @@ a wire-compatible Rust port of [go-siros-set](https://github.com/sirosfoundation
 - Signing: kryptering (`Arc<dyn Signer>` — ES256/ES384, HSM-ready)
 - Destination is configuration: `stderr` (default) | `file://` | `unix://` | `https://`
   (grammar shared with go-siros-set), validated at startup. The fsync interval
-  takes bare seconds or a duration — `interval:30`, `interval:30s`, `interval:2m`
-  — so one configuration works against either implementation
+  takes bare seconds or any Go duration — `interval:30`, `interval:1h30m`,
+  `interval:500ms` — and `tests/fsync_grammar.rs` asserts spec-for-spec against
+  what the real `emit.Open` does with each, value included
 - Errors propagate: `emit` returns delivery errors; `fail_closed` refuses the audited operation
 - Wire-compatibility is test-enforced against the actual Go library (see `fixtures/gen.go`):
   Go-emitted records verify here, and vice versa; `cmd/set-checkpoint` ingests our lines unchanged
