@@ -72,7 +72,7 @@ pub struct Emitter {
     signer: Arc<dyn kryptering::Signer>,
     issuer: String,
     kid: String,
-    state: Mutex<ChainState>,
+    state: Arc<Mutex<ChainState>>,
     destination: crate::destination::Destination,
     block_size: u64,
     /// When true, a destination write error returns from [`Emitter::emit`]
@@ -92,7 +92,9 @@ impl Emitter {
             signer,
             issuer: issuer.to_owned(),
             kid: kid.to_owned(),
-            state: Mutex::new(ChainState { prev_hash: String::new(), block_seq: 0 }),
+            // Clones share ONE chain state: two divergent chains would
+            // break the per-node tamper-evidence story.
+            state: Arc::new(Mutex::new(ChainState { prev_hash: String::new(), block_seq: 0 })),
             destination,
             block_size: DEFAULT_BLOCK_SIZE,
             fail_closed: false,
