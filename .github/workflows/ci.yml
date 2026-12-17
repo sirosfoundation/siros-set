@@ -18,15 +18,11 @@ jobs:
         with:
           go-version: stable
       - name: Test
+        run: cargo test
+      - name: Fixture soundness
         run: |
-          # The wire-compat tests run go run against the actual Go library;
-          # the fixture must regenerate deterministically alongside them.
-          cargo test
-      - name: Fixture freshness
-        run: |
-          cp fixtures/go_records.json /tmp/go_records.json
-          (cd fixtures && go run . emit)
-          diff /tmp/go_records.json fixtures/go_records.json || {
-            echo "fixtures/go_records.json is stale — regenerate with: (cd fixtures && go run . emit)"
-            exit 1
-          }
+          # The committed Go fixtures must verify against the current
+          # go-siros-set checkout (a library change that breaks the fixture
+          # is a wire-compat break).
+          jq -r '.records[].jws' fixtures/go_records.json > /tmp/go.jws
+          (cd fixtures && go run . verify /tmp/go.jws)
