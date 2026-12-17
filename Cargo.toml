@@ -1,0 +1,18 @@
+[package]
+name = "siros-set"
+version = "0.1.0"
+edition = "2021"
+license = "BSD-2-Clause"
+description = "Security Event Token (RFC 8417) audit emission for the SIROS core services — wire-compatible with go-siros-set"
+repository = "https://github.com/sirosfoundation/siros-set"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+kryptering = { version = "0.8.3", default-features = false, features = ["rustcrypto"] }
+sha2 = "0.10"
+hex = "0.4"
+
+[dev-dependencies]
+jose-rs = { version = "0.14", default-features = false }
+tempfile = "3"
