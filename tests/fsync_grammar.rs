@@ -148,8 +148,13 @@ fn every_spec_agrees_with_go() {
         }
         checked += 1;
     }
-    assert!(
-        checked >= 25,
-        "only {checked} specs compared; regenerate the fixture"
+    // The fixture is the test: if a line stops being compared - a
+    // parse that silently skips, a column that moves - the count drops
+    // and this fails rather than the suite quietly shrinking.
+    let specs = table.lines().filter(|l| !l.starts_with('#')).count();
+    assert_eq!(
+        checked, specs,
+        "compared {checked} of the fixture's {specs} specs"
     );
+    assert!(checked >= 62, "fixture has shrunk to {checked} specs");
 }

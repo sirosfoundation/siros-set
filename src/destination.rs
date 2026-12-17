@@ -47,88 +47,167 @@ impl std::fmt::Display for ParseError {
 
 /// Parse an fsync interval: bare seconds, or a Go duration.
 ///
-/// Bare seconds is what this crate took first. go-siros-set reads the
-/// same value with `time.ParseDuration` and keeps it as a
-/// `time.Duration`, so `30s`, `1h30m`, `1.5h` and `500ms` are all valid
-/// there - and so they are here, meaning the same thing, because a
-/// destination string is meant to be portable between the two.
+/// go-siros-set reads this value with `strconv.ParseUint(spec, 10, 32)`
+/// and then `time.ParseDuration`, and keeps the result as a
+/// `time.Duration`. A destination string is meant to be portable
+/// between the two implementations, so this follows that algorithm
+/// rather than approximating it - including the places where it refuses
+/// something that looks reasonable.
 ///
-/// Verified against the Go implementation rather than against its
-/// documentation: `cmd/grammarprobe` in go-siros-set runs these same
-/// specs through the real `emit.Open`.
+/// Checked against the Go implementation rather than against its
+/// documentation: `fixtures/grammar_probe.go` runs every spec in
+/// `fixtures/go_grammar_verdicts.tsv` through the real `emit.Open`, and
+/// `tests/fsync_grammar.rs` asserts this agrees on each.
 fn parse_interval(spec: &str) -> Option<Duration> {
-    if let Ok(secs) = spec.parse::<u64>() {
-        return Some(Duration::from_secs(secs));
+    // Bare seconds, through a 32-bit gate: that is the width Go parses
+    // them at, so a larger bare number falls through to the duration
+    // grammar and is refused there for having no unit.
+    if let Ok(secs) = spec.parse::<u32>() {
+        return Some(Duration::from_secs(u64::from(secs)));
     }
     let nanos = parse_duration_nanos(spec)?;
     u64::try_from(nanos).ok().map(Duration::from_nanos)
 }
 
-/// The units `time.ParseDuration` takes, in nanoseconds. Longest suffix
-/// first, so "ms" is never read as "m" followed by a stray "s".
-const DURATION_UNITS: [(&str, u128); 7] = [
-    ("ns", 1),
-    ("us", 1_000),
-    ("\u{b5}s", 1_000),
-    ("ms", 1_000_000),
-    ("s", 1_000_000_000),
-    ("m", 60_000_000_000),
-    ("h", 3_600_000_000_000),
-];
+/// A unit in nanoseconds. Go takes two spellings of micro: the micro
+/// sign and the Greek letter mu, which look alike and arrive from
+/// different keyboards.
+fn unit_nanos(unit: &str) -> Option<i64> {
+    Some(match unit {
+        "ns" => 1,
+        "us" | "\u{b5}s" | "\u{3bc}s" => 1_000,
+        "ms" => 1_000_000,
+        "s" => 1_000_000_000,
+        "m" => 60_000_000_000,
+        "h" => 3_600_000_000_000,
+        _ => return None,
+    })
+}
 
-/// Accumulate a Go duration as nanoseconds: one or more
-/// `<number><unit>` components, as in `1h30m`. Fractions are allowed,
-/// as `time.ParseDuration` allows them.
-fn parse_duration_nanos(spec: &str) -> Option<u128> {
+/// `time.ParseDuration`, as nanoseconds: one or more
+/// `<digits>[.<digits>]<unit>` components, as in `1h30m` or `1.5h`.
+///
+/// The total is an `i64` because Go's is: `time.Duration` is a signed
+/// 64-bit count of nanoseconds, so `2562047h` is the largest whole hour
+/// it holds and `2562048h` is refused. Accepting those here would mean
+/// a destination this crate starts on and go-siros-set will not.
+///
+/// A leading sign is not handled: `-30s` is non-positive and refused
+/// either way, and `+30s` never reaches a parser, because `+` in a
+/// query string decodes to a space.
+fn parse_duration_nanos(spec: &str) -> Option<i64> {
     if spec.is_empty() {
         return None;
     }
     let mut rest = spec;
-    let mut total: u128 = 0;
+    let mut total: i64 = 0;
 
     while !rest.is_empty() {
-        let digits_end = rest
-            .find(|c: char| !c.is_ascii_digit() && c != '.')
-            .unwrap_or(rest.len());
-        let (number, after) = rest.split_at(digits_end);
-        if number.is_empty() || number == "." {
+        let first = rest.chars().next()?;
+        if first != '.' && !first.is_ascii_digit() {
             return None;
         }
-        let (unit, factor) = DURATION_UNITS
-            .iter()
-            .find(|(u, _)| after.starts_with(u))
-            .map(|(u, f)| (*u, *f))?;
 
-        total = total.checked_add(scale(number, factor)?)?;
-        rest = &after[unit.len()..];
+        let before = rest.len();
+        let (whole, after) = leading_int(rest)?;
+        rest = after;
+        let had_whole = before != rest.len();
+
+        let mut frac: i64 = 0;
+        let mut scale: f64 = 1.0;
+        let mut had_frac = false;
+        if let Some(after_dot) = rest.strip_prefix('.') {
+            let before = after_dot.len();
+            let (f, sc, after) = leading_fraction(after_dot);
+            frac = f;
+            scale = sc;
+            rest = after;
+            had_frac = before != rest.len();
+        }
+        if !had_whole && !had_frac {
+            return None;
+        }
+
+        // The unit is the whole run up to the next digit or point, and
+        // is then looked up whole: "1hs" is an unknown unit, not an
+        // hour followed by something else.
+        let unit_end = rest
+            .find(|c: char| c == '.' || c.is_ascii_digit())
+            .unwrap_or(rest.len());
+        if unit_end == 0 {
+            return None;
+        }
+        let unit = unit_nanos(&rest[..unit_end])?;
+        rest = &rest[unit_end..];
+
+        if whole > i64::MAX / unit {
+            return None;
+        }
+        let mut value = whole * unit;
+        if frac > 0 {
+            // Go computes this in float64 - needed to stay nanosecond
+            // accurate for fractions of an hour - so the rounding is
+            // reproduced rather than improved on. 1.9999999999999999999s
+            // is 2s on both sides because of it.
+            value = value.checked_add((frac as f64 * (unit as f64 / scale)) as i64)?;
+            if value < 0 {
+                return None;
+            }
+        }
+        total = total.checked_add(value)?;
+        if total < 0 {
+            return None;
+        }
     }
     Some(total)
 }
 
-/// Multiply a possibly fractional number by a nanosecond factor without
-/// going through a float, so the result is exact. Sub-nanosecond parts
-/// truncate, which is what `time.ParseDuration` does with them.
-fn scale(number: &str, factor: u128) -> Option<u128> {
-    let (whole, frac) = match number.split_once('.') {
-        Some((w, f)) => (w, f),
-        None => (number, ""),
-    };
-    if frac.contains('.') {
-        return None;
+/// Leading digits as an `i64`, refusing an overflow, as Go's
+/// `leadingInt` does.
+fn leading_int(s: &str) -> Option<(i64, &str)> {
+    let bytes = s.as_bytes();
+    let mut x: i64 = 0;
+    let mut i = 0;
+    while i < bytes.len() && bytes[i].is_ascii_digit() {
+        if x > i64::MAX / 10 {
+            return None;
+        }
+        x = x.checked_mul(10)?.checked_add(i64::from(bytes[i] - b'0'))?;
+        i += 1;
     }
-    let whole: u128 = if whole.is_empty() {
-        0
-    } else {
-        whole.parse().ok()?
-    };
-    let mut total = whole.checked_mul(factor)?;
+    Some((x, &s[i..]))
+}
 
-    if !frac.is_empty() {
-        let digits: u128 = frac.parse().ok()?;
-        let divisor = 10u128.checked_pow(u32::try_from(frac.len()).ok()?)?;
-        total = total.checked_add(digits.checked_mul(factor)? / divisor)?;
+/// Leading digits of a fraction, with the power of ten to divide by.
+///
+/// Digits past what an `i64` holds are consumed but not accumulated, so
+/// a long fraction is read to its end and its insignificant tail
+/// discarded, rather than refused - Go's `leadingFraction` does this,
+/// and it is why a one followed by forty zeroes after the point is
+/// simply one second.
+fn leading_fraction(s: &str) -> (i64, f64, &str) {
+    let bytes = s.as_bytes();
+    let mut x: i64 = 0;
+    let mut scale: f64 = 1.0;
+    let mut overflowed = false;
+    let mut i = 0;
+
+    while i < bytes.len() && bytes[i].is_ascii_digit() {
+        if !overflowed {
+            match x
+                .checked_mul(10)
+                .and_then(|v| v.checked_add(i64::from(bytes[i] - b'0')))
+            {
+                Some(y) if y >= 0 => {
+                    x = y;
+                    scale *= 10.0;
+                }
+                _ => overflowed = true,
+            }
+        }
+        i += 1;
     }
-    Some(total)
+    (x, scale, &s[i..])
 }
 
 impl Destination {
