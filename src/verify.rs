@@ -42,15 +42,22 @@ pub fn parse_and_verify(
 ) -> Result<SetRecord, VerifyError> {
     let mut parts = compact.split('.');
     let h = parts.next().ok_or(VerifyError::Malformed("empty record"))?;
-    let p = parts.next().ok_or(VerifyError::Malformed("missing payload"))?;
-    let s = parts.next().ok_or(VerifyError::Malformed("missing signature"))?;
+    let p = parts
+        .next()
+        .ok_or(VerifyError::Malformed("missing payload"))?;
+    let s = parts
+        .next()
+        .ok_or(VerifyError::Malformed("missing signature"))?;
     if parts.next().is_some() {
         return Err(VerifyError::Malformed("trailing segments"));
     }
     let header_b = b64u_decode(h).map_err(|_| VerifyError::Malformed("header b64"))?;
     let header: Value =
         serde_json::from_slice(&header_b).map_err(|_| VerifyError::Malformed("header json"))?;
-    let alg = header.get("alg").and_then(Value::as_str).unwrap_or_default();
+    let alg = header
+        .get("alg")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
     match alg {
         "ES256" | "ES384" | "PS256" | "EdDSA" => {}
         other => return Err(VerifyError::UnsupportedAlg(other.to_owned())),
@@ -79,7 +86,13 @@ pub fn parse_and_verify(
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_owned();
-    Ok(SetRecord { issuer, jti, prev, bseq, payload })
+    Ok(SetRecord {
+        issuer,
+        jti,
+        prev,
+        bseq,
+        payload,
+    })
 }
 
 /// A JwkVerify helper for tests and conformance harnesses.

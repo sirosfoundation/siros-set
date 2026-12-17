@@ -88,7 +88,9 @@ fn verify_jws(jws: &str, jwk: &serde_json::Value) -> siros_set::verify::SetRecor
 
 #[test]
 fn emission_verifies_and_chains() {
-    let (e, _dir, path) = tmp_line();
+    // tmp_line's own emitter is discarded: this test builds its own so the
+    // signer and verifier provably share one key.
+    let (_e, _dir, path) = tmp_line();
     let key = jwk_value();
     let e = Emitter::new(
         signer_from_jwk(&key),
@@ -98,8 +100,12 @@ fn emission_verifies_and_chains() {
     );
     e.emit(uris::VP_ACCEPTED, json!({"session": "s-1", "cause": "ok"}))
         .expect("emit 1");
-    e.emit_with_subject(uris::VP_REJECTED, "session:s-2", json!({"cause": "policy:6"}))
-        .expect("emit 2");
+    e.emit_with_subject(
+        uris::VP_REJECTED,
+        "session:s-2",
+        json!({"cause": "policy:6"}),
+    )
+    .expect("emit 2");
 
     let content = std::fs::read_to_string(&path).expect("read");
     let mut lines = content.lines();
@@ -149,9 +155,17 @@ fn destination_parse_roundtrip() {
         ("stdout", Stdout),
         (
             "file:///var/lib/set.log",
-            File { path: "/var/lib/set.log".into(), fsync: siros_set::destination::Fsync::Always },
+            File {
+                path: "/var/lib/set.log".into(),
+                fsync: siros_set::destination::Fsync::Always,
+            },
         ),
-        ("unix:///run/a.sock", Unix { path: "/run/a.sock".into() }),
+        (
+            "unix:///run/a.sock",
+            Unix {
+                path: "/run/a.sock".into(),
+            },
+        ),
     ] {
         assert_eq!(Destination::parse(s).expect("parse"), d);
     }
@@ -169,7 +183,11 @@ fn destination_parse_roundtrip() {
 #[test]
 fn record_payload_omits_empty_optionals_like_go() {
     siros_set::set_now(1_700_000_000);
-    let r = Record::new("https://verifier.siros.org", uris::STATUS_ALLOCATED, json!({"idx": 12}));
+    let r = Record::new(
+        "https://verifier.siros.org",
+        uris::STATUS_ALLOCATED,
+        json!({"idx": 12}),
+    );
     let p = r.payload();
     assert!(p.get("sub").is_none());
     assert!(p.get("txn").is_none());
@@ -229,7 +247,8 @@ fn rust_records_verify_with_go() {
         Destination::parse(&format!("file://{}", dir.path().join("r.log").display()))
             .expect("destination"),
     );
-    e2.emit(uris::STATUS_REVOKED, json!({"idx": 5})).expect("emit");
+    e2.emit(uris::STATUS_REVOKED, json!({"idx": 5}))
+        .expect("emit");
     let line = std::fs::read_to_string(dir.path().join("r.log")).expect("read");
     let jws2 = extract_jws(line.trim_end());
     std::fs::write(&jws_path, &jws2).expect("write jws");
@@ -252,5 +271,8 @@ fn rust_records_verify_with_go() {
         out.status.success(),
         "go verify failed: {stdout} STDERR: {stderr}"
     );
-    assert!(stdout.contains("records verified"), "go verify output: {stdout}");
+    assert!(
+        stdout.contains("records verified"),
+        "go verify output: {stdout}"
+    );
 }

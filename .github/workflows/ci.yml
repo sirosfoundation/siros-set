@@ -9,6 +9,26 @@ permissions:
   contents: read
 
 jobs:
+  fmt:
+    name: Format
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - run: cargo fmt --all -- --check
+
+  clippy:
+    name: Clippy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+
   test:
     runs-on: ubuntu-latest
     steps:
@@ -26,3 +46,12 @@ jobs:
           # is a wire-compat break).
           jq -r '.records[].jws' fixtures/go_records.json > /tmp/go.jws
           (cd fixtures && go run . verify /tmp/go.jws)
+
+  advisories:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: |
+          cargo install cargo-deny --locked
+          cargo deny --all-features check advisories licenses sources

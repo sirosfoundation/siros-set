@@ -15,7 +15,7 @@ pub mod record;
 pub mod verify;
 
 pub use destination::Destination;
-pub use emit::{Error, Emitter, Result};
+pub use emit::{Emitter, Error, Result};
 pub use record::{uris, Record};
 pub use verify::parse_and_verify;
 
@@ -35,7 +35,11 @@ pub fn b64u(bytes: &[u8]) -> String {
     const TAB: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for chunk in bytes.chunks(3) {
-        let b = [chunk[0], *chunk.get(1).unwrap_or(&0), *chunk.get(2).unwrap_or(&0)];
+        let b = [
+            chunk[0],
+            *chunk.get(1).unwrap_or(&0),
+            *chunk.get(2).unwrap_or(&0),
+        ];
         let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
         let chars = [
             TAB[(n >> 18) as usize & 63] as char,
@@ -72,8 +76,7 @@ pub fn b64u_decode(s: &str) -> std::result::Result<Vec<u8>, String> {
         })
     };
     for chunk in s.as_bytes().chunks(4) {
-        let cell =
-            |i: usize, chunk: &[u8]| chunk.get(i).copied().and_then(val);
+        let cell = |i: usize, chunk: &[u8]| chunk.get(i).copied().and_then(val);
         let v0 = cell(0, chunk).ok_or("bad base64char")?;
         let v1 = cell(1, chunk).ok_or("bad base64char")?;
         let v2 = chunk.get(2).copied().and_then(val).unwrap_or(0);
@@ -100,7 +103,7 @@ pub fn canonical_json(v: &serde_json::Value) -> std::result::Result<Vec<u8>, Str
 // ---- time ------------------------------------------------------------------------------------
 
 thread_local! {
-    static NOW: std::cell::Cell<i64> = std::cell::Cell::new(0);
+    static NOW: std::cell::Cell<i64> = const { std::cell::Cell::new(0) };
 }
 
 /// The wall clock, unix seconds. Zero means "unset"; tests pin via [`set_now`].

@@ -11,12 +11,19 @@ use std::sync::Arc;
 pub enum Destination {
     Stderr,
     Stdout,
-    File { path: String, fsync: Fsync },
-    Unix { path: String },
+    File {
+        path: String,
+        fsync: Fsync,
+    },
+    Unix {
+        path: String,
+    },
     /// Accepted by the grammar, refused at open: HTTP push is designed but
     /// not implemented; failing closed on config validation beats a silent
     /// fall back to stderr.
-    Https { url: String },
+    Https {
+        url: String,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,9 +67,9 @@ impl Destination {
                     Some("always") => fsync = Fsync::Always,
                     Some(v) => match v.strip_prefix("interval:") {
                         Some(secs) => {
-                            let n: u64 = secs.parse().map_err(|_| {
-                                ParseError(format!("bad fsync interval: {v:?}"))
-                            })?;
+                            let n: u64 = secs
+                                .parse()
+                                .map_err(|_| ParseError(format!("bad fsync interval: {v:?}")))?;
                             if n == 0 {
                                 return Err(ParseError("fsync interval must be > 0".into()));
                             }
@@ -73,13 +80,18 @@ impl Destination {
                     None => return Err(ParseError(format!("unknown file query: {q}"))),
                 }
             }
-            return Ok(Destination::File { path: path.to_owned(), fsync });
+            return Ok(Destination::File {
+                path: path.to_owned(),
+                fsync,
+            });
         }
         if let Some(rest) = s.strip_prefix("unix://") {
             if rest.is_empty() {
                 return Err(ParseError("unix:// requires a socket path".into()));
             }
-            return Ok(Destination::Unix { path: rest.to_owned() });
+            return Ok(Destination::Unix {
+                path: rest.to_owned(),
+            });
         }
         if s.starts_with("https://") {
             return Ok(Destination::Https { url: s.to_owned() });

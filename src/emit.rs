@@ -20,7 +20,10 @@ pub enum Error {
     Signing(String),
     /// The destination write failed. `operation` names what was being
     /// audited so a fail-closed caller can refuse exactly that.
-    Delivery { destination: String, source: std::io::Error },
+    Delivery {
+        destination: String,
+        source: std::io::Error,
+    },
     /// The event URI is not a valid `urn:siros:audit:*` URI.
     InvalidEventUri(String),
 }
@@ -29,7 +32,10 @@ impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Error::Signing(m) => write!(f, "set signing failed: {m}"),
-            Error::Delivery { destination, source } => {
+            Error::Delivery {
+                destination,
+                source,
+            } => {
                 write!(f, "audit delivery to {destination} failed: {source}")
             }
             Error::InvalidEventUri(u) => write!(f, "not a urn:siros:audit:* URI: {u}"),
@@ -94,7 +100,10 @@ impl Emitter {
             kid: kid.to_owned(),
             // Clones share ONE chain state: two divergent chains would
             // break the per-node tamper-evidence story.
-            state: Arc::new(Mutex::new(ChainState { prev_hash: String::new(), block_seq: 0 })),
+            state: Arc::new(Mutex::new(ChainState {
+                prev_hash: String::new(),
+                block_seq: 0,
+            })),
             destination,
             block_size: DEFAULT_BLOCK_SIZE,
             fail_closed: false,
@@ -111,12 +120,7 @@ impl Emitter {
         self.emit_record(record)
     }
 
-    pub fn emit_with_subject(
-        &self,
-        event_uri: &str,
-        subject: &str,
-        data: Value,
-    ) -> Result<()> {
+    pub fn emit_with_subject(&self, event_uri: &str, subject: &str, data: Value) -> Result<()> {
         let record = Record::new(&self.issuer, event_uri, data).with_subject(subject);
         self.emit_record(record)
     }
@@ -143,10 +147,13 @@ impl Emitter {
         drop(st);
 
         let line = secevent_line(&jws, &event_uri, &self.issuer, bseq, &prev);
-        let mut w = self.destination.writer().map_err(|source| Error::Delivery {
-            destination: self.destination.to_string(),
-            source,
-        })?;
+        let mut w = self
+            .destination
+            .writer()
+            .map_err(|source| Error::Delivery {
+                destination: self.destination.to_string(),
+                source,
+            })?;
         writeln!(w, "{line}").map_err(|source| Error::Delivery {
             destination: self.destination.to_string(),
             source,
@@ -178,9 +185,10 @@ impl Emitter {
         let header_b = crate::canonical_json(&header).map_err(Error::Signing)?;
         let payload_b = crate::canonical_json(&rec.payload()).map_err(Error::Signing)?;
         let signing_input = format!("{}.{}", crate::b64u(&header_b), crate::b64u(&payload_b));
-        let sig = self.signer.sign(signing_input.as_bytes()).map_err(|e| {
-            Error::Signing(format!("the SET signing failed: {e}"))
-        })?;
+        let sig = self
+            .signer
+            .sign(signing_input.as_bytes())
+            .map_err(|e| Error::Signing(format!("the SET signing failed: {e}")))?;
         Ok(format!("{signing_input}.{}", crate::b64u(&sig)))
     }
 }
