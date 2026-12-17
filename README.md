@@ -6,10 +6,15 @@ a wire-compatible Rust port of [go-siros-set](https://github.com/sirosfoundation
 
 - Records: identical claim layout (`iss, iat, jti, sub, txn, toe, prev, bseq, events`),
   `urn:siros:audit:*` event registry, compact JWS `typ: secevent+jwt`
+- Registry parity is test-enforced: `fixtures/registry.json` is generated from
+  go-siros-set's `set/record.go`, and `tests/registry_parity.rs` fails if a URI
+  there has no constant here
 - Chain: per-node hash chain (`prev = SHA-256(prev JWS)`, `bseq`), block size 100
 - Signing: kryptering (`Arc<dyn Signer>` — ES256/ES384, HSM-ready)
 - Destination is configuration: `stderr` (default) | `file://` | `unix://` | `https://`
-  (grammar shared with go-siros-set's v2), validated at startup
+  (grammar shared with go-siros-set), validated at startup. The fsync interval
+  takes bare seconds or a duration — `interval:30`, `interval:30s`, `interval:2m`
+  — so one configuration works against either implementation
 - Errors propagate: `emit` returns delivery errors; `fail_closed` refuses the audited operation
 - Wire-compatibility is test-enforced against the actual Go library (see `fixtures/gen.go`):
   Go-emitted records verify here, and vice versa; `cmd/set-checkpoint` ingests our lines unchanged

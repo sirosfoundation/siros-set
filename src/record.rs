@@ -21,7 +21,11 @@
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 
-/// The shared registry's URIs — go-siros-set's set plus the credential domains.
+/// The shared registry's URIs, mirroring go-siros-set's `set` package.
+///
+/// Kept in step with that package by hand; `tests/registry_parity.rs`
+/// pins the list so a URI added on one side is not silently missing on
+/// the other.
 pub mod uris {
     pub const VP_CREATED: &str = "urn:siros:audit:vp:created";
     pub const VP_ACCEPTED: &str = "urn:siros:audit:vp:accepted";
@@ -36,18 +40,60 @@ pub mod uris {
     pub const FLOW_TRANSITIONED: &str = "urn:siros:audit:flow:transitioned";
     pub const SYSTEM_STARTUP: &str = "urn:siros:audit:system:startup";
     pub const SYSTEM_SHUTDOWN: &str = "urn:siros:audit:system:shutdown";
-    /// A URI is valid iff it starts with the registry prefix and has shape
-    /// `urn:siros:audit:<domain>:<event>` with non-empty parts.
+    pub const TWOFA_AUTHENTICATED: &str = "urn:siros:audit:2fa:authenticated";
+    pub const TWOFA_CHANGED: &str = "urn:siros:audit:2fa:changed";
+    pub const TWOFA_FAILED: &str = "urn:siros:audit:2fa:failed";
+    pub const TWOFA_REGISTERED: &str = "urn:siros:audit:2fa:registered";
+    pub const ADMIN_ACCESS: &str = "urn:siros:audit:admin:access";
+    pub const CONFIG_CHANGE: &str = "urn:siros:audit:config:change";
+    pub const INVITE_CREATED: &str = "urn:siros:audit:invite:created";
+    pub const INVITE_DELETED: &str = "urn:siros:audit:invite:deleted";
+    pub const INVITE_UPDATED: &str = "urn:siros:audit:invite:updated";
+    pub const ISSUER_CREATED: &str = "urn:siros:audit:issuer:created";
+    pub const ISSUER_DELETED: &str = "urn:siros:audit:issuer:deleted";
+    pub const ISSUER_UPDATED: &str = "urn:siros:audit:issuer:updated";
+    pub const KEY_AGREE: &str = "urn:siros:audit:key:agree";
+    pub const KEY_DELETE: &str = "urn:siros:audit:key:delete";
+    pub const KEY_GENERATE: &str = "urn:siros:audit:key:generate";
+    pub const KEY_SIGN: &str = "urn:siros:audit:key:sign";
+    pub const R2PS_STATUS_CHANGE: &str = "urn:siros:audit:r2ps:status:change";
+    pub const TENANT_CREATED: &str = "urn:siros:audit:tenant:created";
+    pub const TENANT_DELETED: &str = "urn:siros:audit:tenant:deleted";
+    pub const TENANT_UPDATED: &str = "urn:siros:audit:tenant:updated";
+    pub const USER_ADDED: &str = "urn:siros:audit:user:added";
+    pub const USER_DELETED: &str = "urn:siros:audit:user:deleted";
+    pub const USER_REMOVED: &str = "urn:siros:audit:user:removed";
+    pub const USER_SUSPENDED: &str = "urn:siros:audit:user:suspended";
+    pub const VERIFIER_CREATED: &str = "urn:siros:audit:verifier:created";
+    pub const VERIFIER_DELETED: &str = "urn:siros:audit:verifier:deleted";
+    pub const VERIFIER_UPDATED: &str = "urn:siros:audit:verifier:updated";
+    pub const WI_CREATED: &str = "urn:siros:audit:wi:created";
+    pub const WI_DEACTIVATED: &str = "urn:siros:audit:wi:deactivated";
+    pub const WI_REVOKED: &str = "urn:siros:audit:wi:revoked";
+    pub const WI_SUSPENDED: &str = "urn:siros:audit:wi:suspended";
+    pub const WIA_ISSUED: &str = "urn:siros:audit:wia:issued";
+    pub const WKA_ISSUED: &str = "urn:siros:audit:wka:issued";
+
+    /// A URI is valid iff it starts with the registry prefix and has at
+    /// least two non-empty `:`-separated segments after it. Three are
+    /// allowed: `urn:siros:audit:r2ps:status:change` is in the registry.
     pub fn is_valid(uri: &str) -> bool {
         let rest = match uri.strip_prefix("urn:siros:audit:") {
             Some(r) => r,
             None => return false,
         };
-        let mut parts = rest.split(':');
-        match (parts.next(), parts.next(), parts.next()) {
-            (Some(a), Some(b), None) => !a.is_empty() && !b.is_empty(),
-            _ => false,
+        // At least two non-empty segments, and no cap on how many: the
+        // registry already carries urn:siros:audit:r2ps:status:change,
+        // which an exact two-segment rule reported as invalid while
+        // go-siros-set emitted it happily.
+        let mut count = 0;
+        for part in rest.split(':') {
+            if part.is_empty() {
+                return false;
+            }
+            count += 1;
         }
+        count >= 2
     }
 }
 

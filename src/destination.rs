@@ -41,9 +41,39 @@ impl std::fmt::Display for ParseError {
     }
 }
 
+/// Parse an fsync interval: bare seconds, or a duration with a unit.
+///
+/// Bare seconds is the portable spelling and what this crate took first.
+/// go-siros-set reads the same value with `time.ParseDuration`, so
+/// configurations in the wild carry `30s` and `2m` too; accepting both
+/// makes the destination grammar the two implementations document
+/// actually shared. Only the units Go's parser uses are taken, and only
+/// whole numbers of them - an audit fsync interval has no use for 1.5h.
+fn parse_interval_secs(spec: &str) -> Option<u64> {
+    if let Ok(n) = spec.parse::<u64>() {
+        return Some(n);
+    }
+    // Only the units go-siros-set's time.ParseDuration takes, longest
+    // suffix first so "ms" is not read as "s".
+    const UNITS: [(&str, u64); 4] = [
+        // Sub-second intervals floor to zero, which the caller then
+        // rejects as "must be > 0" rather than silently never syncing.
+        ("ms", 0),
+        ("s", 1),
+        ("m", 60),
+        ("h", 3600),
+    ];
+    let (digits, factor) = UNITS
+        .iter()
+        .find_map(|(suffix, factor)| spec.strip_suffix(suffix).map(|d| (d, *factor)))?;
+    let n: u64 = digits.parse().ok()?;
+    n.checked_mul(factor)
+}
+
 impl Destination {
     /// Parse a destination string. Grammar:
     /// `stderr` | `stdout` | `file://<path>[?fsync=always|interval:<secs>]` |
+    /// where the interval is bare seconds or a duration (`30`, `30s`, `2m`, `1h`);
     /// `unix://<path>` | `https://<url>`
     pub fn parse(s: &str) -> std::result::Result<Self, ParseError> {
         let s = s.trim();
@@ -65,10 +95,9 @@ impl Destination {
                 match q.strip_prefix("fsync=") {
                     Some("always") => fsync = Fsync::Always,
                     Some(v) => match v.strip_prefix("interval:") {
-                        Some(secs) => {
-                            let n: u64 = secs
-                                .parse()
-                                .map_err(|_| ParseError(format!("bad fsync interval: {v:?}")))?;
+                        Some(spec) => {
+                            let n = parse_interval_secs(spec)
+                                .ok_or_else(|| ParseError(format!("bad fsync interval: {v:?}")))?;
                             if n == 0 {
                                 return Err(ParseError("fsync interval must be > 0".into()));
                             }
