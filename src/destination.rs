@@ -62,10 +62,24 @@ fn parse_interval(spec: &str) -> Option<Duration> {
     // Bare seconds, through a 32-bit gate: that is the width Go parses
     // them at, so a larger bare number falls through to the duration
     // grammar and is refused there for having no unit.
-    if let Ok(secs) = spec.parse::<u32>() {
-        return Some(Duration::from_secs(u64::from(secs)));
+    //
+    // The sign is excluded deliberately. Go reads this with ParseUint,
+    // which takes no sign at all, while Rust's u32::from_str accepts a
+    // leading `+` - so "+30" would have been 30 seconds here and a
+    // refusal there. It arrives as "%2B30".
+    if !spec.starts_with('+') && !spec.starts_with('-') {
+        if let Ok(secs) = spec.parse::<u32>() {
+            return Some(Duration::from_secs(u64::from(secs)));
+        }
     }
-    let nanos = parse_duration_nanos(spec)?;
+
+    // time.ParseDuration takes an optional leading sign. A negative one
+    // parses there and is then refused for not being positive, so it is
+    // refused here too - by the same answer, for the same reason.
+    if spec.starts_with('-') {
+        return None;
+    }
+    let nanos = parse_duration_nanos(spec.strip_prefix('+').unwrap_or(spec))?;
     u64::try_from(nanos).ok().map(Duration::from_nanos)
 }
 
@@ -210,6 +224,74 @@ fn leading_fraction(s: &str) -> (i64, f64, &str) {
     (x, scale, &s[i..])
 }
 
+/// Percent-decoding, as Go's `net/url` does it.
+///
+/// This crate did none at all, which is not a small gap: go-siros-set
+/// resolves `file:///tmp/a%2Elog` to `/tmp/a.log` and this resolved it
+/// to a file literally named `a%2Elog`, so one destination string sent
+/// the audit log to two different places depending on which
+/// implementation read it.
+///
+/// `plus_is_space` separates the two rules Go uses. A query value is
+/// form-encoded, where `+` means a space; a path is not, and a `+`
+/// there is a plus.
+///
+/// Returns `None` for a malformed escape, which each caller then
+/// handles the way Go does - see [`Destination::parse`].
+fn percent_decode(s: &str, plus_is_space: bool) -> Option<String> {
+    if !s.contains('%') && !(plus_is_space && s.contains('+')) {
+        return Some(s.to_owned());
+    }
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'%' => {
+                let hex = bytes.get(i + 1..i + 3)?;
+                let digits = std::str::from_utf8(hex).ok()?;
+                out.push(u8::from_str_radix(digits, 16).ok()?);
+                i += 3;
+            }
+            b'+' if plus_is_space => {
+                out.push(b' ');
+                i += 1;
+            }
+            b => {
+                out.push(b);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+/// The `fsync` value from a query string, decoded the way Go's
+/// `url.Values` decodes it.
+///
+/// Go's `Query()` discards pairs it cannot unescape rather than
+/// failing, so a malformed `fsync` leaves the parameter absent and the
+/// policy falls back to `always`. That default syncs more often than
+/// asked, never less, so matching the behaviour costs nothing in
+/// safety - and differing from it would mean one implementation
+/// starting on a destination string the other refuses.
+fn fsync_param(query: &str) -> Option<String> {
+    for pair in query.split('&') {
+        let (key, value) = match pair.split_once('=') {
+            Some(kv) => kv,
+            None => (pair, ""),
+        };
+        let (key, value) = match (percent_decode(key, true), percent_decode(value, true)) {
+            (Some(k), Some(v)) => (k, v),
+            _ => continue, // malformed: dropped, as Go drops it
+        };
+        if key == "fsync" {
+            return Some(value);
+        }
+    }
+    None
+}
+
 impl Destination {
     /// Parse a destination string. Grammar:
     /// `stderr` | `stdout` | `file://<path>[?fsync=always|interval:<secs>]` |
@@ -231,11 +313,16 @@ impl Destination {
             if path.is_empty() {
                 return Err(ParseError("file:// requires a path".into()));
             }
+            let path = percent_decode(path, false).ok_or_else(|| {
+                ParseError(format!(
+                    "file:// path {path:?} has a malformed percent escape"
+                ))
+            })?;
             let mut fsync = Fsync::Always;
-            if let Some(q) = query {
-                match q.strip_prefix("fsync=") {
-                    Some("always") => fsync = Fsync::Always,
-                    Some(v) => match v.strip_prefix("interval:") {
+            if let Some(v) = query.and_then(fsync_param) {
+                match v.as_str() {
+                    "always" => fsync = Fsync::Always,
+                    _ => match v.strip_prefix("interval:") {
                         Some(spec) => {
                             let d = parse_interval(spec)
                                 .ok_or_else(|| ParseError(format!("bad fsync interval: {v:?}")))?;
@@ -244,23 +331,22 @@ impl Destination {
                             }
                             fsync = Fsync::Interval(d);
                         }
-                        None => return Err(ParseError(format!("unknown fsync mode: {q}"))),
+                        None => return Err(ParseError(format!("unknown fsync mode: {v}"))),
                     },
-                    None => return Err(ParseError(format!("unknown file query: {q}"))),
                 }
             }
-            return Ok(Destination::File {
-                path: path.to_owned(),
-                fsync,
-            });
+            return Ok(Destination::File { path, fsync });
         }
         if let Some(rest) = s.strip_prefix("unix://") {
             if rest.is_empty() {
                 return Err(ParseError("unix:// requires a socket path".into()));
             }
-            return Ok(Destination::Unix {
-                path: rest.to_owned(),
-            });
+            let path = percent_decode(rest, false).ok_or_else(|| {
+                ParseError(format!(
+                    "unix:// path {rest:?} has a malformed percent escape"
+                ))
+            })?;
+            return Ok(Destination::Unix { path });
         }
         if s.starts_with("https://") {
             return Ok(Destination::Https { url: s.to_owned() });

@@ -17,8 +17,10 @@ a wire-compatible Rust port of [go-siros-set](https://github.com/sirosfoundation
   `interval:500ms` — following `time.ParseDuration`'s algorithm rather than
   approximating it, so the same string means the same thing on either side.
   `tests/fsync_grammar.rs` asserts verdict and value against what the real
-  `emit.Open` did with each of 63 specs, from `1.5h` to the i64 nanosecond
-  ceiling. CI regenerates that fixture against the published library and
+  `emit.Open` did with each of 78 specs — verdict, fsync mode and duration —
+  from `1.5h` to the i64 nanosecond ceiling to percent-encoded forms like
+  `interval:%2B30s`. Destination paths are percent-decoded as `url.Parse`
+  decodes them, so one destination string names one file either side. CI regenerates that fixture against the published library and
   diffs it, so it stays a statement about the current go-siros-set rather
   than about whenever it was last written
 - Errors propagate: `emit` returns delivery errors; `fail_closed` refuses the audited operation

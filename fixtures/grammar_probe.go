@@ -15,7 +15,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/sirosfoundation/go-siros-set/emit"
@@ -92,19 +94,38 @@ func main() {
 		path := filepath.Join(dir, fmt.Sprintf("a%d.log", i))
 		s, err := emit.Open("file://" + path + "?fsync=interval:" + spec)
 		if err != nil {
-			fmt.Printf("%s\tREJECT\t\n", spec)
+			fmt.Printf("%s\tREJECT\t\t\n", spec)
 			continue
 		}
 		_ = s.Close()
 		// The verdict above is observed from the real emit.Open. The
 		// duration mirrors what that call stored: emit reads the spec as
 		// a bare count of seconds, else as a Go duration.
+		//
+		// Read the spec back out of the URL rather than using the string
+		// we put in. emit receives the query value *decoded*, so for
+		// interval:%2B30s it parses "+30s" and gets 30s, while the raw
+		// text parses as nothing at all. Deriving this column from the
+		// raw spec reported 0 for every percent-encoded case.
+		raw := ""
+		if u, uerr := url.Parse("file://" + path + "?fsync=interval:" + spec); uerr == nil {
+			raw = u.Query().Get("fsync")
+		}
+		// A malformed escape makes Go drop the whole pair, so fsync is
+		// absent and the policy is "always" - not an interval of zero.
+		// The mode has to be reported, or a reader cannot tell the two
+		// apart from the duration alone.
+		if raw == "" || raw == "always" {
+			fmt.Printf("%s\tACCEPT\talways\t\n", spec)
+			continue
+		}
+		decoded := strings.TrimPrefix(raw, "interval:")
 		var d time.Duration
-		if secs, perr := strconv.ParseUint(spec, 10, 32); perr == nil {
+		if secs, perr := strconv.ParseUint(decoded, 10, 32); perr == nil {
 			d = time.Duration(secs) * time.Second
 		} else {
-			d, _ = time.ParseDuration(spec)
+			d, _ = time.ParseDuration(decoded)
 		}
-		fmt.Printf("%s\tACCEPT\t%d\n", spec, d.Nanoseconds())
+		fmt.Printf("%s\tACCEPT\tinterval\t%d\n", spec, d.Nanoseconds())
 	}
 }
