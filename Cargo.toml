@@ -1,6 +1,6 @@
 [package]
 name = "siros-set"
-version = "0.0.1"
+version = "0.0.2"
 edition = "2021"
 license = "BSD-2-Clause"
 description = "Security Event Token (RFC 8417) audit emission for the SIROS core services — wire-compatible with go-siros-set"
