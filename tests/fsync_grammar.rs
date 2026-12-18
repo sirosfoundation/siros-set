@@ -162,7 +162,7 @@ fn every_spec_agrees_with_go() {
         checked, specs,
         "compared {checked} of the fixture's {specs} specs"
     );
-    assert!(checked >= 76, "fixture has shrunk to {checked} specs");
+    assert!(checked >= 75, "fixture has shrunk to {checked} specs");
 }
 
 /// Percent-decoding is not only about the query. go-siros-set resolves

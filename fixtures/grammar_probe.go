@@ -13,9 +13,9 @@ package main
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
-	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -89,6 +89,21 @@ func main() {
 		"1hs",
 		"30S",
 		"1H",
+		"%2B30s",
+		"%2B1h30m",
+		"%2D30s",
+		"%2B30",
+		"+30",
+		"3%30s",
+		"30%73",
+		"1h%33%30m",
+		"%33%30",
+		"%ZZ",
+		"30%",
+		"%2",
+		"%20",
+		"%2B0s",
+		"always",
 	}
 	for i, spec := range specs {
 		path := filepath.Join(dir, fmt.Sprintf("a%d.log", i))
