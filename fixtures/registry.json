@@ -1,6 +1,7 @@
 {
-  "_comment": "The shared SIROS audit event registry. Generated from go-siros-set's set/record.go, which is the source of truth. Both implementations assert against this file so a URI added on one side cannot go silently missing on the other.",
+  "_comment": "The shared SIROS audit event registry. Generated from go-siros-set's set/record.go at the version named below, which is the source of truth. Both implementations assert against this file so a URI added on one side cannot go silently missing on the other. Regenerate when go-siros-set cuts a tag that changes the registry.",
   "source": "github.com/sirosfoundation/go-siros-set set/record.go",
+  "version": "v0.2.0",
   "uris": [
     "urn:siros:audit:2fa:authenticated",
     "urn:siros:audit:2fa:changed",

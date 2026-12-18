@@ -70,51 +70,56 @@ fn is_valid_rejects_what_it_should() {
 /// The declared constants, kept here so the test fails loudly when one is
 /// added without the registry fixture being regenerated.
 fn declared_uris() -> Vec<&'static str> {
-    use siros_set::record::uris::*;
-    vec![
-        ADMIN_ACCESS,
-        CONFIG_CHANGE,
-        CREDENTIAL_FAILED,
-        CREDENTIAL_ISSUED,
-        FLOW_TRANSITIONED,
-        INVITE_CREATED,
-        INVITE_DELETED,
-        INVITE_UPDATED,
-        ISSUER_CREATED,
-        ISSUER_DELETED,
-        ISSUER_UPDATED,
-        KEY_AGREE,
-        KEY_DELETE,
-        KEY_GENERATE,
-        KEY_SIGN,
-        R2PS_STATUS_CHANGE,
-        RECEIPT_ISSUED,
-        STATUS_ALLOCATED,
-        STATUS_REVOKED,
-        SYSTEM_SHUTDOWN,
-        SYSTEM_STARTUP,
-        TENANT_CREATED,
-        TENANT_DELETED,
-        TENANT_UPDATED,
-        TWOFA_AUTHENTICATED,
-        TWOFA_CHANGED,
-        TWOFA_FAILED,
-        TWOFA_REGISTERED,
-        USER_ADDED,
-        USER_DELETED,
-        USER_REMOVED,
-        USER_SUSPENDED,
-        VERIFIER_CREATED,
-        VERIFIER_DELETED,
-        VERIFIER_UPDATED,
-        VP_ACCEPTED,
-        VP_CREATED,
-        VP_REJECTED,
-        WI_CREATED,
-        WI_DEACTIVATED,
-        WI_REVOKED,
-        WI_SUSPENDED,
-        WIA_ISSUED,
-        WKA_ISSUED,
-    ]
+    // Generated alongside the constants themselves, not written out
+    // again here: a second hand-kept list is one more thing that can
+    // disagree, and it did - KEY_RELOADED and KEY_RELOAD_FAILED were
+    // declared in the crate and missing from the list, so these tests
+    // could not see them.
+    siros_set::record::uris::ALL.to_vec()
+}
+
+/// URIs this crate declares that the shared registry does not hold.
+///
+/// Parity is not symmetric: go-siros-set is the source of truth, so an
+/// extra here is not automatically wrong. But it does mean a Rust
+/// service can emit an event go-siros-set cannot name, which is the
+/// same defect as the missing-constant case pointing the other way.
+///
+/// So extras are allowed, one at a time and on purpose. Adding to this
+/// list is the moment to ask whether the URI belongs in go-siros-set's
+/// registry instead.
+const RUST_ONLY: &[&str] = &[
+    // Added by "serialize audit delivery and isolate JSON features"
+    // (#2); go-siros-set has key:generate, key:sign, key:agree and
+    // key:delete, but no reload events.
+    "urn:siros:audit:key:reloaded",
+    "urn:siros:audit:key:reload_failed",
+    // Predates the parity fixture.
+    "urn:siros:audit:vp:created",
+];
+
+/// The other direction: an extra must be a declared one, not a drift.
+#[test]
+fn extras_over_the_shared_registry_are_declared() {
+    let shared = registry();
+    let extra: Vec<&str> = declared_uris()
+        .into_iter()
+        .filter(|u| !shared.iter().any(|s| s == u) && !RUST_ONLY.contains(u))
+        .collect();
+    assert!(
+        extra.is_empty(),
+        "these URIs are declared here but are not in go-siros-set's registry.\n\
+         Add them there, or add them to RUST_ONLY with a note saying why: {extra:#?}"
+    );
+
+    // And the list cannot outlive its entries: once go-siros-set adopts
+    // one, it stops being Rust-only and the note here becomes a lie.
+    let adopted: Vec<&&str> = RUST_ONLY
+        .iter()
+        .filter(|u| shared.iter().any(|s| s == *u))
+        .collect();
+    assert!(
+        adopted.is_empty(),
+        "go-siros-set's registry now holds these; drop them from RUST_ONLY: {adopted:#?}"
+    );
 }

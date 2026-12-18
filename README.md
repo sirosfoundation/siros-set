@@ -18,7 +18,9 @@ a wire-compatible Rust port of [go-siros-set](https://github.com/sirosfoundation
   approximating it, so the same string means the same thing on either side.
   `tests/fsync_grammar.rs` asserts verdict and value against what the real
   `emit.Open` did with each of 63 specs, from `1.5h` to the i64 nanosecond
-  ceiling
+  ceiling. CI regenerates that fixture against the published library and
+  diffs it, so it stays a statement about the current go-siros-set rather
+  than about whenever it was last written
 - Errors propagate: `emit` returns delivery errors; `fail_closed` refuses the audited operation
 - Wire-compatibility is test-enforced against the actual Go library (see `fixtures/gen.go`):
   Go-emitted records verify here, and vice versa; `cmd/set-checkpoint` ingests our lines unchanged

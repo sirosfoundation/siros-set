@@ -2,5 +2,5 @@ github.com/go-jose/go-jose/v4 v4.1.9 h1:pKfeQkig1NmgK4hJrZYXLEYURXfoJB61Larw0uIW
 github.com/go-jose/go-jose/v4 v4.1.9/go.mod h1:x4oUasVrzR7071A4TnHLGSPpNOm2a21K9Kf04k1rs08=
 github.com/google/uuid v1.6.0 h1:NIvaJDMOsjHA8n1jAhLSgzrAzy1Hgr+hNrb57e+94F0=
 github.com/google/uuid v1.6.0/go.mod h1:TIyPZe4MgqvfeYDBFedMoGGpEw/LqOeaOT+nhxU+yHo=
-github.com/sirosfoundation/go-siros-set v0.1.0 h1:MN9AM3DXD05h+siUeMiV5Gjjte4Rx1FzbVQhGusSoZg=
-github.com/sirosfoundation/go-siros-set v0.1.0/go.mod h1:HmgBclV01wp81itz2gYpn91L8lABWwxpbE38rkR1y20=
+github.com/sirosfoundation/go-siros-set v0.2.0 h1:rUuMgCR8GKT8QjA2CB2GnTc+Pk8hTsrRARdUiWfnXq8=
+github.com/sirosfoundation/go-siros-set v0.2.0/go.mod h1:l8GJEVVAy2vPLUgvOoKC7sfNGoiowFSDwgPsONszV+o=

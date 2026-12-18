@@ -1,6 +1,6 @@
 module setfixtures
 
-go 1.26.4
+go 1.26.12
 
 require github.com/sirosfoundation/go-siros-set v0.0.0
 
@@ -9,4 +9,4 @@ require (
 	github.com/google/uuid v1.6.0 // indirect
 )
 
-replace github.com/sirosfoundation/go-siros-set => github.com/sirosfoundation/go-siros-set v0.1.0
+replace github.com/sirosfoundation/go-siros-set => github.com/sirosfoundation/go-siros-set v0.2.0
