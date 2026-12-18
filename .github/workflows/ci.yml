@@ -46,6 +46,15 @@ jobs:
           # is a wire-compat break).
           jq -r '.records[].jws' fixtures/go_records.json > /tmp/go.jws
           (cd fixtures && go run . verify /tmp/go.jws)
+      - name: Grammar fixture is reproducible
+        run: |
+          # go_grammar_verdicts.tsv claims to be what go-siros-set's own
+          # emit.Open does with each spec. Regenerate it and diff: a
+          # committed fixture nobody re-runs is an assertion about the
+          # past, and the grammar tests are only as good as it is.
+          (cd fixtures && go run grammar_probe.go) > /tmp/regen.tsv
+          grep -v '^#' fixtures/go_grammar_verdicts.tsv > /tmp/committed.tsv
+          diff /tmp/committed.tsv /tmp/regen.tsv
 
   advisories:
     runs-on: ubuntu-latest

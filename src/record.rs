@@ -21,33 +21,99 @@
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 
-/// The shared registry's URIs — go-siros-set's set plus the credential domains.
+/// The shared registry's URIs, mirroring go-siros-set's `set` package.
+///
+/// Kept in step with that package by hand; `tests/registry_parity.rs`
+/// pins the list so a URI added on one side is not silently missing on
+/// the other.
+/// Declares the registry's URI constants and, from the same list, the
+/// `ALL` slice the parity tests walk.
+///
+/// Those tests used to walk a `vec![...]` written out by hand in the
+/// test file, which is not a list of the constants - it is a second
+/// list that has to be kept equal to them. It was not: `KEY_RELOADED`
+/// and `KEY_RELOAD_FAILED` were declared and absent there, so both
+/// parity tests were blind to them. One list, generated, cannot drift
+/// from itself.
+macro_rules! audit_uris {
+    ($($name:ident => $value:literal,)*) => {
+        $(pub const $name: &str = $value;)*
+
+        /// Every URI this module declares, in declaration order.
+        pub const ALL: &[&str] = &[$($name,)*];
+    };
+}
+
 pub mod uris {
-    pub const VP_CREATED: &str = "urn:siros:audit:vp:created";
-    pub const VP_ACCEPTED: &str = "urn:siros:audit:vp:accepted";
-    pub const VP_REJECTED: &str = "urn:siros:audit:vp:rejected";
-    pub const RECEIPT_ISSUED: &str = "urn:siros:audit:receipt:issued";
-    pub const CREDENTIAL_ISSUED: &str = "urn:siros:audit:credential:issued";
-    pub const CREDENTIAL_FAILED: &str = "urn:siros:audit:credential:failed";
-    pub const STATUS_ALLOCATED: &str = "urn:siros:audit:status:allocated";
-    pub const STATUS_REVOKED: &str = "urn:siros:audit:status:revoked";
-    pub const KEY_RELOADED: &str = "urn:siros:audit:key:reloaded";
-    pub const KEY_RELOAD_FAILED: &str = "urn:siros:audit:key:reload_failed";
-    pub const FLOW_TRANSITIONED: &str = "urn:siros:audit:flow:transitioned";
-    pub const SYSTEM_STARTUP: &str = "urn:siros:audit:system:startup";
-    pub const SYSTEM_SHUTDOWN: &str = "urn:siros:audit:system:shutdown";
-    /// A URI is valid iff it starts with the registry prefix and has shape
-    /// `urn:siros:audit:<domain>:<event>` with non-empty parts.
+    audit_uris! {
+        VP_CREATED => "urn:siros:audit:vp:created",
+        VP_ACCEPTED => "urn:siros:audit:vp:accepted",
+        VP_REJECTED => "urn:siros:audit:vp:rejected",
+        RECEIPT_ISSUED => "urn:siros:audit:receipt:issued",
+        CREDENTIAL_ISSUED => "urn:siros:audit:credential:issued",
+        CREDENTIAL_FAILED => "urn:siros:audit:credential:failed",
+        STATUS_ALLOCATED => "urn:siros:audit:status:allocated",
+        STATUS_REVOKED => "urn:siros:audit:status:revoked",
+        KEY_RELOADED => "urn:siros:audit:key:reloaded",
+        KEY_RELOAD_FAILED => "urn:siros:audit:key:reload_failed",
+        FLOW_TRANSITIONED => "urn:siros:audit:flow:transitioned",
+        SYSTEM_STARTUP => "urn:siros:audit:system:startup",
+        SYSTEM_SHUTDOWN => "urn:siros:audit:system:shutdown",
+        TWOFA_AUTHENTICATED => "urn:siros:audit:2fa:authenticated",
+        TWOFA_CHANGED => "urn:siros:audit:2fa:changed",
+        TWOFA_FAILED => "urn:siros:audit:2fa:failed",
+        TWOFA_REGISTERED => "urn:siros:audit:2fa:registered",
+        ADMIN_ACCESS => "urn:siros:audit:admin:access",
+        CONFIG_CHANGE => "urn:siros:audit:config:change",
+        INVITE_CREATED => "urn:siros:audit:invite:created",
+        INVITE_DELETED => "urn:siros:audit:invite:deleted",
+        INVITE_UPDATED => "urn:siros:audit:invite:updated",
+        ISSUER_CREATED => "urn:siros:audit:issuer:created",
+        ISSUER_DELETED => "urn:siros:audit:issuer:deleted",
+        ISSUER_UPDATED => "urn:siros:audit:issuer:updated",
+        KEY_AGREE => "urn:siros:audit:key:agree",
+        KEY_DELETE => "urn:siros:audit:key:delete",
+        KEY_GENERATE => "urn:siros:audit:key:generate",
+        KEY_SIGN => "urn:siros:audit:key:sign",
+        R2PS_STATUS_CHANGE => "urn:siros:audit:r2ps:status:change",
+        TENANT_CREATED => "urn:siros:audit:tenant:created",
+        TENANT_DELETED => "urn:siros:audit:tenant:deleted",
+        TENANT_UPDATED => "urn:siros:audit:tenant:updated",
+        USER_ADDED => "urn:siros:audit:user:added",
+        USER_DELETED => "urn:siros:audit:user:deleted",
+        USER_REMOVED => "urn:siros:audit:user:removed",
+        USER_SUSPENDED => "urn:siros:audit:user:suspended",
+        VERIFIER_CREATED => "urn:siros:audit:verifier:created",
+        VERIFIER_DELETED => "urn:siros:audit:verifier:deleted",
+        VERIFIER_UPDATED => "urn:siros:audit:verifier:updated",
+        WI_CREATED => "urn:siros:audit:wi:created",
+        WI_DEACTIVATED => "urn:siros:audit:wi:deactivated",
+        WI_REVOKED => "urn:siros:audit:wi:revoked",
+        WI_SUSPENDED => "urn:siros:audit:wi:suspended",
+        WIA_ISSUED => "urn:siros:audit:wia:issued",
+        WKA_ISSUED => "urn:siros:audit:wka:issued",
+    }
+
+    /// A URI is valid iff it starts with the registry prefix and has at
+    /// least two non-empty `:`-separated segments after it. Three are
+    /// allowed: `urn:siros:audit:r2ps:status:change` is in the registry.
     pub fn is_valid(uri: &str) -> bool {
         let rest = match uri.strip_prefix("urn:siros:audit:") {
             Some(r) => r,
             None => return false,
         };
-        let mut parts = rest.split(':');
-        match (parts.next(), parts.next(), parts.next()) {
-            (Some(a), Some(b), None) => !a.is_empty() && !b.is_empty(),
-            _ => false,
+        // At least two non-empty segments, and no cap on how many: the
+        // registry already carries urn:siros:audit:r2ps:status:change,
+        // which an exact two-segment rule reported as invalid while
+        // go-siros-set emitted it happily.
+        let mut count = 0;
+        for part in rest.split(':') {
+            if part.is_empty() {
+                return false;
+            }
+            count += 1;
         }
+        count >= 2
     }
 }
 
