@@ -248,7 +248,15 @@ fn percent_decode(s: &str, plus_is_space: bool) -> Option<String> {
     while i < bytes.len() {
         match bytes[i] {
             b'%' => {
+                // Both characters have to be hex digits. u8::from_str_radix
+                // accepts a leading sign, so "+A" parses as 10 and "%+A"
+                // would have decoded to a newline - a malformed escape
+                // silently naming a different file. Go rejects it:
+                //   invalid URL escape "%+A"
                 let hex = bytes.get(i + 1..i + 3)?;
+                if !hex.iter().all(u8::is_ascii_hexdigit) {
+                    return None;
+                }
                 let digits = std::str::from_utf8(hex).ok()?;
                 out.push(u8::from_str_radix(digits, 16).ok()?);
                 i += 3;
@@ -403,13 +411,47 @@ impl io::Write for FileWriter {
     }
 }
 
+/// Percent-encode a path for display, so the text can be parsed back
+/// into the same destination.
+///
+/// [`Destination`] holds a decoded path, so writing it out raw loses the
+/// distinction between a path and its encoding: `file:///tmp/a%252Elog`
+/// decodes to `/tmp/a%2Elog`, and printing that unescaped produced
+/// `file:///tmp/a%2Elog`, which reads back as `/tmp/a.log`. Round-trip a
+/// destination through its own `Display` and the audit log moves.
+///
+/// The unreserved set and the path sub-delimiters are left alone, as
+/// Go's `URL.EscapedPath` leaves them; everything else, `%` above all,
+/// is escaped.
+fn percent_encode_path(path: &str) -> String {
+    const KEEP: &[u8] = b"-._~/$&+,;:=@!*'()";
+    let mut out = String::with_capacity(path.len());
+    for &b in path.as_bytes() {
+        if b.is_ascii_alphanumeric() || KEEP.contains(&b) {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
 impl std::fmt::Display for Destination {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Destination::Stderr => write!(f, "stderr"),
             Destination::Stdout => write!(f, "stdout"),
-            Destination::File { path, .. } => write!(f, "file://{path}"),
-            Destination::Unix { path } => write!(f, "unix://{path}"),
+            // The fsync policy is part of the destination: dropping it
+            // meant a displayed file:// destination read back as the
+            // default, quietly replacing an interval with always.
+            Destination::File { path, fsync } => {
+                write!(f, "file://{}", percent_encode_path(path))?;
+                match fsync {
+                    Fsync::Always => Ok(()),
+                    Fsync::Interval(d) => write!(f, "?fsync=interval:{}ns", d.as_nanos()),
+                }
+            }
+            Destination::Unix { path } => write!(f, "unix://{}", percent_encode_path(path)),
             Destination::Https { url } => write!(f, "{url}"),
         }
     }

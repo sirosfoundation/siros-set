@@ -204,3 +204,67 @@ fn paths_are_percent_decoded_like_go() {
         );
     }
 }
+
+/// A destination printed and read back must be the same destination.
+///
+/// `Destination` holds a *decoded* path, so printing it raw lost the
+/// difference between a path and its encoding: `file:///tmp/a%252Elog`
+/// decodes to `/tmp/a%2Elog`, printed unescaped that is
+/// `file:///tmp/a%2Elog`, and that reads back as `/tmp/a.log`. Anything
+/// that logs a destination and later reuses the text would append to a
+/// different file.
+#[test]
+fn a_destination_survives_its_own_display() {
+    for original in [
+        "file:///tmp/a%252Elog",
+        "file:///tmp/a%2Elog",
+        "file:///var/log/audit%20one.log",
+        "file:///tmp/a+b.log",
+        "file:///tmp/plain.log",
+        "file:///tmp/x.log?fsync=interval:30s",
+        "file:///tmp/x.log?fsync=interval:1h30m",
+        "file:///tmp/x.log?fsync=always",
+        "file:///tmp/a%25.log",
+        "unix:///run/a%2Esock",
+        // Decodes to /run/a%2Esock: printing that unescaped reads back
+        // as /run/a.sock, a different socket.
+        "unix:///run/a%252Esock",
+        "unix:///run/a%25.sock",
+        "unix:///run/plain.sock",
+        "stderr",
+        "stdout",
+    ] {
+        let first = Destination::parse(original).unwrap_or_else(|e| panic!("{original}: {e:?}"));
+        let printed = first.to_string();
+        let second = Destination::parse(&printed)
+            .unwrap_or_else(|e| panic!("{original} printed as {printed}: {e:?}"));
+        assert_eq!(
+            format!("{first:?}"),
+            format!("{second:?}"),
+            "{original} printed as {printed} and read back as something else"
+        );
+    }
+}
+
+/// A percent escape is two hex digits or it is not an escape.
+///
+/// `u8::from_str_radix` accepts a leading sign, so `"+A"` parses as 10
+/// and `%+A` decoded to a newline - a malformed escape quietly naming a
+/// different file. Go refuses all of these: `invalid URL escape "%+A"`.
+#[test]
+fn a_malformed_escape_is_not_a_character() {
+    for bad in [
+        "file:///tmp/a%+A.log",
+        "file:///tmp/a%-1.log",
+        "file:///tmp/a% A.log",
+        "file:///tmp/a%+0.log",
+        "file:///tmp/a%G0.log",
+        "file:///tmp/a%0G.log",
+        "unix:///run/a%+A.sock",
+    ] {
+        assert!(
+            Destination::parse(bad).is_err(),
+            "{bad}: a malformed percent escape must be refused, not decoded"
+        );
+    }
+}
