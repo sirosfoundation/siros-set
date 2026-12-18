@@ -85,3 +85,60 @@ fn concurrent_clones_deliver_in_chain_order() {
     }
     assert_eq!(content.lines().count(), THREADS * PER_THREAD);
 }
+
+#[test]
+fn a_failed_delivery_is_retried_before_the_next_record() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let path = directory.path().join("audit.jsonl");
+    let (signer, verifier) = signer();
+    let emitter = Emitter::new(
+        signer,
+        "https://issuer.example.org",
+        "audit-key-1",
+        Destination::parse(&format!("file://{}", path.display())).expect("destination"),
+    );
+    emitter
+        .emit(uris::STATUS_ALLOCATED, json!({"record": 0}))
+        .expect("first delivery");
+
+    let before_outage = std::fs::read_to_string(&path).expect("preserve the first log");
+    std::fs::remove_file(&path).expect("remove the first log");
+    std::fs::create_dir(&path).expect("make the destination unopenable");
+    emitter
+        .emit(uris::CREDENTIAL_ISSUED, json!({"record": 1}))
+        .expect_err("the outage is surfaced");
+
+    std::fs::remove_dir(&path).expect("restore the destination parent");
+    std::fs::write(&path, before_outage).expect("restore the pre-outage log");
+    emitter
+        .emit(uris::CREDENTIAL_FAILED, json!({"record": 2}))
+        .expect("recovery delivers the pending line, then the new one");
+
+    let content = std::fs::read_to_string(path).expect("audit log");
+    let expected = [
+        uris::STATUS_ALLOCATED,
+        uris::CREDENTIAL_ISSUED,
+        uris::CREDENTIAL_FAILED,
+    ];
+    let mut previous_jws: Option<String> = None;
+    for (index, (line, uri)) in content.lines().zip(expected).enumerate() {
+        let line: serde_json::Value = serde_json::from_str(line).expect("secevent JSON");
+        let jws = line["jws"].as_str().expect("compact JWS");
+        let record = siros_set::parse_and_verify(jws, &|input, signature| {
+            kryptering::Verifier::verify(&verifier, input, signature).expect("verification runs")
+        })
+        .expect("signature and record verify");
+        assert_eq!(record.bseq, index as u64);
+        assert_eq!(
+            record.payload["events"].as_object().unwrap()[uri]["record"],
+            index
+        );
+        let expected_prev = previous_jws
+            .as_deref()
+            .map(|jws| siros_set::sha256_hex(jws.as_bytes()))
+            .unwrap_or_default();
+        assert_eq!(record.prev, expected_prev);
+        previous_jws = Some(jws.to_owned());
+    }
+    assert_eq!(content.lines().count(), 3);
+}

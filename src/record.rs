@@ -31,6 +31,8 @@ pub mod uris {
     pub const CREDENTIAL_FAILED: &str = "urn:siros:audit:credential:failed";
     pub const STATUS_ALLOCATED: &str = "urn:siros:audit:status:allocated";
     pub const STATUS_REVOKED: &str = "urn:siros:audit:status:revoked";
+    pub const KEY_RELOADED: &str = "urn:siros:audit:key:reloaded";
+    pub const KEY_RELOAD_FAILED: &str = "urn:siros:audit:key:reload_failed";
     pub const FLOW_TRANSITIONED: &str = "urn:siros:audit:flow:transitioned";
     pub const SYSTEM_STARTUP: &str = "urn:siros:audit:system:startup";
     pub const SYSTEM_SHUTDOWN: &str = "urn:siros:audit:system:shutdown";

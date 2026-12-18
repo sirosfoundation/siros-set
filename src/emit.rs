@@ -53,6 +53,10 @@ pub type Result<T> = std::result::Result<T, Error>;
 struct ChainState {
     prev_hash: String,
     block_seq: u64,
+    /// The signed but not yet confirmed line. A later emission retries it
+    /// BEFORE creating another record, so a recovered destination never
+    /// receives a child of an undelivered JWS.
+    pending: Option<String>,
 }
 
 /// The compact-JWS line format emitted by go-siros-set: a JSON log line
@@ -103,6 +107,7 @@ impl Emitter {
             state: Arc::new(Mutex::new(ChainState {
                 prev_hash: String::new(),
                 block_seq: 0,
+                pending: None,
             })),
             destination,
             block_size: DEFAULT_BLOCK_SIZE,
@@ -129,6 +134,15 @@ impl Emitter {
     /// here; callers must not set them.
     pub fn emit_record(&self, mut rec: Record) -> Result<()> {
         let mut st = self.state.lock().expect("set chain lock");
+
+        // Recover a previous delivery before creating a new record. If the
+        // retry fails, the pending line stays queued and this operation
+        // returns the delivery error without signing anything new.
+        if let Some(pending) = st.pending.clone() {
+            self.deliver(&pending)?;
+            st.pending = None;
+        }
+
         rec.prev = st.prev_hash.clone();
         rec.bseq = st.block_seq;
 
@@ -146,8 +160,18 @@ impl Emitter {
         }
         // Keep the chain lock through delivery (go-siros-set's mutex
         // scope): concurrent clones must not write in a different order
-        // from the prev/bseq order they signed.
+        // from the prev/bseq order they signed. The line stays pending
+        // until flush succeeds, so a later call retries it first. An
+        // ambiguous partial write may repeat the identical JWS (at-least-
+        // once delivery); consumers deduplicate by jti, never by position.
         let line = secevent_line(&jws, &event_uri, &self.issuer, bseq, &prev);
+        st.pending = Some(line.clone());
+        self.deliver(&line)?;
+        st.pending = None;
+        Ok(())
+    }
+
+    fn deliver(&self, line: &str) -> Result<()> {
         let mut w = self
             .destination
             .writer()
