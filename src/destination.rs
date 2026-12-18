@@ -29,7 +29,6 @@ pub enum Destination {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Fsync {
     Always,
-    #[allow(dead_code)]
     Interval(u64),
 }
 
@@ -108,9 +107,12 @@ impl Destination {
         match self {
             Destination::Stderr => Ok(Box::new(std::io::stderr())),
             Destination::Stdout => Ok(Box::new(std::io::stdout())),
-            Destination::File { path, fsync: _ } => {
+            Destination::File { path, fsync } => {
                 let file = OpenOptions::new().append(true).create(true).open(path)?;
-                Ok(Box::new(FileWriter { file: Arc::new(file) }))
+                Ok(Box::new(FileWriter {
+                    file: Arc::new(file),
+                    fsync: *fsync,
+                }))
             }
             Destination::Unix { path } => {
                 let conn = std::os::unix::net::UnixStream::connect(path)?;
@@ -126,20 +128,22 @@ impl Destination {
 
 struct FileWriter {
     file: Arc<std::fs::File>,
+    fsync: Fsync,
 }
 
 impl io::Write for FileWriter {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        use std::os::fd::AsRawFd;
-        let n = self.file.write(buf)?;
-        // Durability per record: fsync is part of the write, so a crash
-        // never loses an acknowledged audit record.
-        let _ = self.file.sync_all();
-        let _ = self.file.as_raw_fd();
-        Ok(n)
+        self.file.write(buf)
     }
+
     fn flush(&mut self) -> io::Result<()> {
-        Ok(())
+        // Durability is part of an acknowledged record. Never discard a
+        // sync error: the caller's fail-closed policy depends on seeing it.
+        // Interval mode deliberately takes the stronger always-sync posture
+        // until a shared interval scheduler exists (writers open per record).
+        match self.fsync {
+            Fsync::Always | Fsync::Interval(_) => self.file.sync_all(),
+        }
     }
 }
 

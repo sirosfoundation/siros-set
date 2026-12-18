@@ -18,6 +18,7 @@
 //!
 //! The `events` keys are `urn:siros:audit:*` URIs from the shared registry.
 
+use serde::Serialize;
 use serde_json::{json, Map, Value};
 
 /// The shared registry's URIs — go-siros-set's set plus the credential domains.
@@ -30,6 +31,8 @@ pub mod uris {
     pub const CREDENTIAL_FAILED: &str = "urn:siros:audit:credential:failed";
     pub const STATUS_ALLOCATED: &str = "urn:siros:audit:status:allocated";
     pub const STATUS_REVOKED: &str = "urn:siros:audit:status:revoked";
+    pub const KEY_RELOADED: &str = "urn:siros:audit:key:reloaded";
+    pub const KEY_RELOAD_FAILED: &str = "urn:siros:audit:key:reload_failed";
     pub const FLOW_TRANSITIONED: &str = "urn:siros:audit:flow:transitioned";
     pub const SYSTEM_STARTUP: &str = "urn:siros:audit:system:startup";
     pub const SYSTEM_SHUTDOWN: &str = "urn:siros:audit:system:shutdown";
@@ -91,9 +94,11 @@ impl Record {
         self
     }
 
-    /// The SET payload as a JSON object. Key insertion order matches
-    /// go-siros-set's `Record` struct order; `sub`/`txn`/`prev` are omitted
+    /// The SET payload as a JSON object. `sub`/`txn`/`prev` are omitted
     /// when unset and `bseq` when zero, mirroring Go's `omitempty`.
+    /// Use [`Record::payload_bytes`] for signing: its ordered struct keeps
+    /// the house wire order without requiring serde_json's preserve_order
+    /// feature (which would otherwise leak into every downstream crate).
     pub fn payload(&self) -> Value {
         let mut m = Map::new();
         m.insert("iss".into(), json!(self.issuer));
@@ -118,5 +123,40 @@ impl Record {
         ev.insert(self.event.0.clone(), self.event.1.clone());
         m.insert("events".into(), Value::Object(ev));
         Value::Object(m)
+    }
+
+    /// The exact signing bytes: go-siros-set's struct field order,
+    /// independent of the JSON map implementation.
+    pub fn payload_bytes(&self) -> std::result::Result<Vec<u8>, serde_json::Error> {
+        #[derive(Serialize)]
+        struct OrderedPayload<'a> {
+            iss: &'a str,
+            iat: i64,
+            jti: &'a str,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            sub: Option<&'a str>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            txn: Option<&'a str>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            toe: Option<i64>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            prev: Option<&'a str>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            bseq: Option<u64>,
+            events: std::collections::BTreeMap<&'a str, &'a Value>,
+        }
+
+        let payload = OrderedPayload {
+            iss: &self.issuer,
+            iat: self.iat,
+            jti: &self.jti,
+            sub: self.subject.as_deref(),
+            txn: self.txn.as_deref(),
+            toe: (self.toe != 0).then_some(self.toe),
+            prev: (!self.prev.is_empty()).then_some(self.prev.as_str()),
+            bseq: (self.bseq != 0).then_some(self.bseq),
+            events: std::collections::BTreeMap::from([(self.event.0.as_str(), &self.event.1)]),
+        };
+        serde_json::to_vec(&payload)
     }
 }

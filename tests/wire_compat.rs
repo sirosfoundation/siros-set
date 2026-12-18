@@ -88,8 +88,6 @@ fn verify_jws(jws: &str, jwk: &serde_json::Value) -> siros_set::verify::SetRecor
 
 #[test]
 fn emission_verifies_and_chains() {
-    // tmp_line's own emitter is discarded: this test builds its own so the
-    // signer and verifier provably share one key.
     let (_e, _dir, path) = tmp_line();
     let key = jwk_value();
     let e = Emitter::new(
@@ -196,9 +194,16 @@ fn record_payload_omits_empty_optionals_like_go() {
     let events = p["events"].as_object().unwrap();
     assert_eq!(events.len(), 1);
     assert_eq!(events["urn:siros:audit:status:allocated"]["idx"], 12);
-    // Field order matches go-siros-set's struct order:
-    let keys: Vec<&str> = p.as_object().unwrap().keys().map(|k| k.as_str()).collect();
-    assert_eq!(keys, ["iss", "iat", "jti", "toe", "events"]);
+    // The exact signing bytes keep go-siros-set's struct order without
+    // serde_json's preserve_order feature.
+    let wire = String::from_utf8(r.payload_bytes().expect("payload bytes")).expect("UTF-8");
+    let positions = ["\"iss\"", "\"iat\"", "\"jti\"", "\"toe\"", "\"events\""]
+        .map(|field| wire.find(field).expect("field is present"));
+    assert!(positions.windows(2).all(|pair| pair[0] < pair[1]));
+    assert!(!wire.contains("\"sub\""));
+    assert!(!wire.contains("\"txn\""));
+    assert!(!wire.contains("\"prev\""));
+    assert!(!wire.contains("\"bseq\""));
 }
 
 #[test]
