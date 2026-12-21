@@ -169,8 +169,14 @@ fn retry_pending_delivers_without_a_new_record() {
     // The destination recovers: the pending line delivers alone — no new
     // record is signed (the file receives exactly one line).
     std::fs::create_dir(&sub).expect("mkdir back");
-    assert!(emitter.retry_pending().expect("retry"), "a pending line existed and delivered");
-    assert!(!emitter.retry_pending().expect("clean retry"), "nothing pending after the recovery");
+    assert!(
+        emitter.retry_pending().expect("retry"),
+        "a pending line existed and delivered"
+    );
+    assert!(
+        !emitter.retry_pending().expect("clean retry"),
+        "nothing pending after the recovery"
+    );
     let delivered = std::fs::read_to_string(&path).expect("read");
     assert_eq!(delivered.lines().count(), 1);
     assert!(delivered.contains("urn:siros:audit:flow:transitioned"));
