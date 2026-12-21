@@ -138,10 +138,7 @@ impl Emitter {
         // Recover a previous delivery before creating a new record. If the
         // retry fails, the pending line stays queued and this operation
         // returns the delivery error without signing anything new.
-        if let Some(pending) = st.pending.clone() {
-            self.deliver(&pending)?;
-            st.pending = None;
-        }
+        self.recover_locked(&mut st)?;
 
         rec.prev = st.prev_hash.clone();
         rec.bseq = st.block_seq;
@@ -168,6 +165,38 @@ impl Emitter {
         st.pending = Some(line.clone());
         self.deliver(&line)?;
         st.pending = None;
+        Ok(())
+    }
+
+    /// Retry the pending line WITHOUT admitting a new record, so a
+    /// recovery worker can keep a failed delivery active on its own
+    /// schedule (flow-core's outbox case: a quiet service must not let
+    /// an undelivered audit line wait for the next emission to retry).
+    ///
+    /// - `Ok(true)`  — a pending line existed and was delivered; the
+    ///   pending slot is now clear.
+    /// - `Ok(false)` — nothing pending.
+    /// - `Err(e)`    — the retry failed; the pending line stays queued
+    ///   and the error is the caller's fail-closed input.
+    pub fn retry_pending(&self) -> Result<bool> {
+        let mut st = self.state.lock().expect("set chain lock");
+        match st.pending.is_some() {
+            true => {
+                self.recover_locked(&mut st)?;
+                Ok(true)
+            }
+            false => Ok(false),
+        }
+    }
+
+    /// The shared recovery path, always called under the chain lock:
+    /// delivers the pending line and clears it, or returns the delivery
+    /// error with the line still queued.
+    fn recover_locked(&self, st: &mut std::sync::MutexGuard<'_, ChainState>) -> Result<()> {
+        if let Some(pending) = st.pending.clone() {
+            self.deliver(&pending)?;
+            st.pending = None;
+        }
         Ok(())
     }
 

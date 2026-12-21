@@ -142,3 +142,51 @@ fn a_failed_delivery_is_retried_before_the_next_record() {
     }
     assert_eq!(content.lines().count(), 3);
 }
+
+#[test]
+fn retry_pending_delivers_without_a_new_record() {
+    // A failing destination parks the line; retry_pending drives recovery
+    // on its own schedule — WITHOUT signing or admitting a new record.
+    let dir = tempfile::tempdir().expect("tmpdir");
+    let sub = dir.path().join("audit");
+    std::fs::create_dir(&sub).expect("mkdir");
+    let path = sub.join("set.log");
+    let dest = Destination::parse(&format!("file://{}", path.display())).expect("destination");
+    let (signer, _) = signer();
+    let emitter = Emitter::new(signer, "https://flow.siros.org", "k", dest);
+
+    // The destination's directory disappears: the emission signs, parks the
+    // line as pending, and the delivery error returns.
+    std::fs::remove_dir_all(&sub).expect("rmdir");
+    assert!(emitter
+        .emit(uris::FLOW_TRANSITIONED, serde_json::json!({"flow": "f-1"}))
+        .is_err());
+
+    // retry_pending with the destination still down: the error returns and
+    // the line STAYS queued.
+    assert!(emitter.retry_pending().is_err());
+
+    // The destination recovers: the pending line delivers alone — no new
+    // record is signed (the file receives exactly one line).
+    std::fs::create_dir(&sub).expect("mkdir back");
+    assert!(emitter.retry_pending().expect("retry"), "a pending line existed and delivered");
+    assert!(!emitter.retry_pending().expect("clean retry"), "nothing pending after the recovery");
+    let delivered = std::fs::read_to_string(&path).expect("read");
+    assert_eq!(delivered.lines().count(), 1);
+    assert!(delivered.contains("urn:siros:audit:flow:transitioned"));
+
+    // The chain continues from the recovered line's prev: the next
+    // emission links against the delivered record's JWS.
+    emitter
+        .emit(uris::FLOW_TRANSITIONED, serde_json::json!({"flow": "f-2"}))
+        .expect("emit after recovery");
+    let content = std::fs::read_to_string(&path).expect("read");
+    let lines: Vec<&str> = content.lines().collect();
+    assert_eq!(lines.len(), 2);
+    let first_jws: serde_json::Value = serde_json::from_str(lines[0]).unwrap();
+    let second: serde_json::Value = serde_json::from_str(lines[1]).unwrap();
+    assert_eq!(
+        second["prev"].as_str().unwrap(),
+        siros_set::sha256_hex(first_jws["jws"].as_str().unwrap().as_bytes())
+    );
+}
